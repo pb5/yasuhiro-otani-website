@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Silver Relief — generative motion graphics</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;font:12px/1.5 -apple-system,"Hiragino Sans",sans-serif;color:#aaa}
+canvas{position:fixed;inset:0;width:100%;height:100%}
+#tg{position:fixed;right:10px;top:10px;z-index:4;width:38px;height:38px;border-radius:19px;background:rgba(0,0,0,.55);color:#aaa;border:1px solid #333;font:16px/36px sans-serif;padding:0}
+#panel{position:fixed;right:10px;top:56px;width:230px;background:rgba(0,0,0,.72);border:1px solid #222;padding:10px 12px;z-index:3;transition:opacity .4s}
+#panel.hid{opacity:0;pointer-events:none}
+label{display:block;margin:5px 0 0}input[type=range]{width:100%}
+#fps{color:#666;margin-top:6px}
+@media (max-width:760px),(pointer:coarse){#panel{left:0;right:0;top:auto;bottom:0;width:auto;max-height:40vh;overflow:auto}}
+</style></head><body>
+<canvas id="c"></canvas>
+<button id="tg">≡</button>
+<div id="panel" class="hid">
+<label>動きの速さ <input id="sp" type="range" min="0.2" max="3" step="0.01" value="1"></label>
+<label>要素の数 <input id="n" type="range" min="4" max="48" step="1" value="28"></label>
+<label>ぼけ（奥行き） <input id="dof" type="range" min="0" max="1" step="0.01" value="0.6"></label>
+<label>光の筋 <input id="beam" type="range" min="0" max="1" step="0.01" value="0.5"></label>
+<label>粒子（フィルム） <input id="gr" type="range" min="0" max="0.12" step="0.001" value="0.035"></label>
+<label>色（銀 ↔ 青緑） <input id="col" type="range" min="0" max="1" step="0.01" value="0"></label>
+<div id="fps"></div>
+</div>
+<script>
+"use strict";
+/* キーフレームを置かない。要素がそれぞれ「次にどこへ行くか」を自分で決め、モーショングラフィックの緩急で移る。
+   描画は一枚のシェーダー：円・輪・点・追跡枠を距離関数で描くので、解像度を上げても線は鈍らない。
+   階調はディザで帯を消し、粒子は表示解像度で足す。 */
+const $=id=>document.getElementById(id),v=id=>+$(id).value;
+const cv=$('c'),gl=cv.getContext('webgl2',{antialias:false,premultipliedAlpha:false});
+const MAX=48;
+const VS=`#version 300 es
+in vec2 a;void main(){gl_Position=vec4(a,0,1);}`;
+const FS=`#version 300 es
+precision highp float;
+uniform vec2 r;uniform float uT,uDof,uBeam,uGr,uCol;uniform int uN;
+uniform vec4 uP[${MAX}];   /* x,y,半径,線の太さ（0なら塗り） */
+uniform vec4 uS[${MAX}];   /* 濃さ,ぼけ,種類(0塗り 1輪 2点 3追跡枠),明るさ */
+out vec4 o;
+float h(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+float vn(float x){float i=floor(x),f=fract(x);f=f*f*(3.-2.*f);return mix(h(vec2(i,0)),h(vec2(i+1.,0)),f);}
+vec3 pal(float t){vec3 s=mix(vec3(.04,.045,.05),vec3(.92,.93,.95),t);vec3 c=mix(vec3(.02,.08,.1),vec3(.55,.85,.78),t);return mix(s,c,uCol);}
+void main(){
+  vec2 p=(gl_FragCoord.xy-.5*r)/r.y;float px=1./r.y;
+  /* 地：二つの極を持つゆっくり動く階調 */
+  vec2 g1=vec2(.6*sin(uT*.05),.4*cos(uT*.037)),g2=vec2(-.5*cos(uT*.043),-.45+.2*sin(uT*.029));
+  float bg=.16+.32*exp(-dot(p-g1,p-g1)*1.6)+.12*exp(-dot(p-g2,p-g2)*3.);
+  /* 光の筋：上から斜めに差し込む */
+  float ang=p.x+p.y*.35;
+  float b=pow(vn(ang*5.+uT*.08),3.)*.6+pow(vn(ang*13.-uT*.05+7.),5.)*.4;
+  bg+=uBeam*b*.45*smoothstep(-.6,.5,p.y);
+  vec3 c=pal(clamp(bg,0.,1.));
+  /* 要素 */
+  for(int i=0;i<${MAX};i++){if(i>=uN)break;
+    vec4 P=uP[i],S=uS[i];vec2 q=p-P.xy;float d=length(q)-P.z;
+    float aa=px*1.2+S.y*uDof*.05;   /* ぼけ＝奥行き */
+    float m=0.;
+    if(S.z<.5)m=smoothstep(aa,-aa,d);
+    else if(S.z<1.5)m=smoothstep(aa,-aa,abs(d)-P.w);
+    else if(S.z<2.5)m=smoothstep(aa,-aa,d);
+    else{ /* 追跡枠：四隅だけの四角 */
+      vec2 a=abs(q)-vec2(P.z);float box=max(a.x,a.y);
+      m=smoothstep(aa,-aa,abs(box)-P.w)*step(P.z*.6,min(abs(q).x,abs(q).y));}
+    c=mix(c,pal(S.w),m*S.x);
+  }
+  /* 周辺を落とす */
+  c*=1.-.35*dot(p*.8,p*.8);
+  /* 粒子とディザ（表示解像度で） */
+  float n=h(gl_FragCoord.xy+fract(uT*7.3)*vec2(91.,57.))+h(gl_FragCoord.xy*1.7+fract(uT*3.1)*33.)-1.;
+  c+=n*uGr+ (h(gl_FragCoord.xy+.5)-.5)/255.;
+  o=vec4(c,1.);
+}`;
+const sh=(k,s)=>{const x=gl.createShader(k);gl.shaderSource(x,s);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))throw gl.getShaderInfoLog(x);return x;};
+const pr=gl.createProgram();gl.attachShader(pr,sh(gl.VERTEX_SHADER,VS));gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,FS));gl.bindAttribLocation(pr,0,'a');gl.linkProgram(pr);gl.useProgram(pr);
+gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+const U={};for(const n of['r','uT','uDof','uBeam','uGr','uCol','uN','uP','uS'])U[n]=gl.getUniformLocation(pr,n);
+
+/* 緩急：モーショングラフィックらしい「速く入って、静かに着く」と、少し行き過ぎて戻る */
+const ease={expo:x=>x<.5?Math.pow(2,20*x-10)/2:(2-Math.pow(2,-20*x+10))/2,
+  cubic:x=>x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2,
+  back:x=>{const c1=1.70158,c2=c1*1.525;return x<.5?(Math.pow(2*x,2)*((c2+1)*2*x-c2))/2:(Math.pow(2*x-2,2)*((c2+1)*(x*2-2)+c2)+2)/2;}};
+const EK=Object.keys(ease);
+const rnd=(a,b)=>a+Math.random()*(b-a);
+let A=innerWidth/innerHeight;
+function target(e){ /* 種類ごとに次の居場所を決める */
+  const t=e.type;
+  if(t===0)return{x:rnd(-.6,.6)*A,y:rnd(-.45,.45),r:rnd(.08,.38),w:0};
+  if(t===1)return{x:rnd(-.5,.5)*A,y:rnd(-.42,.42),r:rnd(.03,.16),w:rnd(.0015,.006)};
+  if(t===2)return{x:rnd(-.5,.5)*A,y:rnd(-.48,.48),r:rnd(.003,.012),w:0};
+  return{x:0,y:0,r:rnd(.025,.05),w:.0016};}
+const E=[];
+for(let i=0;i<MAX;i++){const type=i<5?0:i<13?1:i<44?2:3;
+  const e={type,a:null,b:null,t0:0,dur:1,k:'expo',depth:type===0?rnd(.5,1):type===2?rnd(0,1):rnd(0,.25),
+    alpha:type===0?rnd(.25,.55):type===1?rnd(.5,.95):rnd(.4,1),bright:type===0?rnd(.3,.75):rnd(.75,1),wait:rnd(0,2),follow:-1};
+  const p=target(e);e.a=p;e.b=p;e.cur={...p};E.push(e);}
+/* 追跡枠は誰かを追う。ただし相手の少し前の姿を */
+E.filter(e=>e.type===3).forEach(e=>{e.follow=5+(Math.random()*8|0);});
+const histN=120,hist=[];
+let T=0,last=performance.now(),ft=16;
+function update(dt){
+  const sp=v('sp');T+=dt;
+  hist.unshift(E.map(e=>({x:e.cur.x,y:e.cur.y,r:e.cur.r})));if(hist.length>histN)hist.pop();
+  for(const e of E){
+    const u=Math.min(1,(T-e.t0)/e.dur);
+    if(e.type===3){const h=hist[Math.min(hist.length-1,40)]||hist[0];const f=h[e.follow];
+      e.cur.x+=(f.x-e.cur.x)*Math.min(1,dt*6);e.cur.y+=(f.y-e.cur.y)*Math.min(1,dt*6);e.cur.r+=((f.r*1.5+.012)-e.cur.r)*Math.min(1,dt*4);e.cur.w=.0016;
+      if(Math.random()<dt*.15*sp)e.follow=5+(Math.random()*8|0);continue;}
+    const k=ease[e.k](u);
+    for(const q of['x','y','r','w'])e.cur[q]=e.a[q]+(e.b[q]-e.a[q])*k;
+    if(e.type===2){e.cur.x+=Math.sin(T*.3+e.depth*9)*.0006;e.cur.y+=Math.cos(T*.27+e.depth*7)*.0006;}
+    if(u>=1){e.wait-=dt*sp;if(e.wait<=0){
+      e.a={...e.cur};e.b=target(e);e.t0=T;e.k=EK[Math.random()*EK.length|0];
+      e.dur=(e.type===0?rnd(2.5,6):e.type===1?rnd(.6,2):rnd(1.5,5))/sp;e.wait=e.type===2?rnd(0,1):rnd(.3,3.5);
+      if(e.type===1&&Math.random()<.35){const o=E[Math.random()*5|0];e.b.x=o.b.x;e.b.y=o.b.y;e.b.r=o.b.r*rnd(.6,1.05);} /* 輪がときどき円に重なりに行く */
+    }}
+  }
+}
+const PA=new Float32Array(MAX*4),SA=new Float32Array(MAX*4);
+function frame(now){
+  requestAnimationFrame(frame);
+  const dt=Math.min(.05,Math.max(0,(now-last)/1000));ft+=((now-last)-ft)*.05;last=now;
+  const dpr=Math.min(2,devicePixelRatio||1),W=innerWidth*dpr|0,H=innerHeight*dpr|0;
+  if(cv.width!==W||cv.height!==H){cv.width=W;cv.height=H;A=W/H;}
+  update(dt);
+  const N=Math.min(MAX,v('n')|0);
+  /* 並び：奥（ぼけ）から手前へ */
+  const idx=[...E.keys()].slice(0,MAX).filter(i=>{const e=E[i];return e.type!==2||i<13+Math.max(0,N-17)}).sort((a,b)=>E[b].depth-E[a].depth);
+  let k=0;for(const i of idx){const e=E[i];if(k>=MAX)break;
+    PA.set([e.cur.x,e.cur.y,Math.max(.0005,e.cur.r),e.cur.w],k*4);
+    SA.set([e.alpha,e.depth,e.type===2?2:e.type===3?3:e.type,e.bright],k*4);k++;}
+  gl.viewport(0,0,W,H);
+  gl.uniform2f(U.r,W,H);gl.uniform1f(U.uT,T);gl.uniform1f(U.uDof,v('dof'));gl.uniform1f(U.uBeam,v('beam'));gl.uniform1f(U.uGr,v('gr'));gl.uniform1f(U.uCol,v('col'));
+  gl.uniform1i(U.uN,k);gl.uniform4fv(U.uP,PA);gl.uniform4fv(U.uS,SA);
+  gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+  $('fps').textContent=`${(1000/ft).toFixed(0)} fps・${W}×${H}`;
+}
+requestAnimationFrame(frame);
+let ui=false;$('tg').onclick=()=>{ui=!ui;$('panel').classList.toggle('hid',!ui);$('tg').textContent=ui?'×':'≡';};
+addEventListener('keydown',e=>{if(e.key==='h'||e.key==='H')$('tg').click();if(e.key==='f'||e.key==='F'){document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();}});
+</script></body></html>
