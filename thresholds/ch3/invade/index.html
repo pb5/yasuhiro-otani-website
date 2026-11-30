@@ -55,12 +55,12 @@ void main(){
   float seed=vI.x,kind=uOnly>=0.?uOnly:vI.y,t=vI.z,lit=vI.w;
   vec2 id=vec2(seed,seed*1.37);vec4 a=h4(id),hr=h4(id+5.),hs=h4(id+11.);
   float nn=a.x<.34?3.:a.x<.72?5.:7.;int n=int(nn);
-  vec2 vv[7];
-  for(int k=0;k<7;k++){if(k>=n)break;float fk=float(k);
-    float ang=6.283*(fk+(h(id+fk*1.37)-.5)*.55)/nn;float rad=.62+.38*h(id+fk*2.71+9.);
-    vv[k]=vec2(cos(ang),sin(ang))*rad;}
+  /* 角のない形：小石や細胞のように、輪郭はなめらかで、左右も前後も揃わない（3・5・7の膨らみをわずかに残す） */
   vec2 uv=vUv;float px=1.2/max(vR,1.);
-  float sd=sdPoly(uv,vv,n);
+  float ang=atan(uv.y,uv.x),rl=length(uv);
+  float rr=.76+.03*sin(nn*ang+a.y*6.283)*(.5+.5*a.z)+.11*sin(2.*ang+a.w*6.283)*(.4+.6*hr.y)+.06*sin(3.*ang+hr.x*6.283)+.025*sin(4.*ang+hs.y*6.283)
+          +.015*sin(t*.35+ang*2.+hs.z*6.)*1.;            /* わずかに息をする */
+  float sd=(rl-rr)*.9;
   float inside=smoothstep(px,-px,sd);
   if(inside<=0.)discard;
   float lv=.5+.5*lit,shape;
