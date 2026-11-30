@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Silver Relief III — 侵略と同化</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;font:12px/1.5 -apple-system,"Hiragino Sans",sans-serif;color:#aaa}
+canvas{position:fixed;inset:0;width:100%;height:100%}
+#tg{position:fixed;right:10px;top:10px;z-index:4;width:38px;height:38px;border-radius:19px;background:rgba(0,0,0,.55);color:#aaa;border:1px solid #333;font:16px/36px sans-serif;padding:0}
+#panel{position:fixed;right:10px;top:56px;width:240px;background:rgba(0,0,0,.75);border:1px solid #222;padding:10px 12px;z-index:3;transition:opacity .4s;max-height:calc(100% - 70px);overflow:auto}
+#panel.hid{opacity:0;pointer-events:none}
+label{display:block;margin:5px 0 0}input[type=range]{width:100%}select{background:#111;color:#bbb;border:1px solid #333}
+button.b{background:#111;color:#bbb;border:1px solid #333;padding:3px 8px;margin:4px 3px 0 0;font:inherit}
+#fps{color:#555;margin-top:6px}
+@media (max-width:760px),(pointer:coarse){#panel{left:0;right:0;top:auto;bottom:0;width:auto;max-height:42vh}}
+</style></head><body>
+<canvas id="c"></canvas>
+<button id="tg">≡</button>
+<div id="panel" class="hid">
+<div style="color:#777">断片は同時には動かない。動くのは侵略のときだけ：隣へにじり寄るか、飛び越えてくるか。侵略された断片は押し出され、侵略した側に同化する。悪意は広がる</div>
+<label>断片の数 <input id="n" type="range" min="50" max="1400" step="1" value="650"></label>
+<label>侵略の頻度 <input id="ir" type="range" min="0" max="3" step="0.01" value="0.5"></label>
+<label>飛び越えの割合 <input id="lp" type="range" min="0" max="1" step="0.01" value="0.3"></label>
+<label>悪意の広がり <input id="ct" type="range" min="0" max="1" step="0.01" value="0.35"></label>
+<label>押し出す強さ <input id="pu" type="range" min="0" max="3" step="0.01" value="1"></label>
+<label>変異（新しい宇宙） <input id="mu" type="range" min="0" max="0.05" step="0.001" value="0.004"></label>
+<label>速さ <input id="sp" type="range" min="0" max="3" step="0.01" value="1"></label>
+<label>大きさの基準 <input id="sz" type="range" min="2" max="40" step="0.1" value="9"></label>
+<label>残像（動いた跡） <input id="pe" type="range" min="0" max="0.97" step="0.01" value="0.5"></label>
+<label>宇宙 <select id="only"><option value="-1" selected>混在</option><option value="0">量子の雲</option><option value="1">線香花火</option><option value="2">月と暈</option><option value="3">落下の竪穴</option><option value="4">銀の起伏</option><option value="5">意図の輪</option><option value="6">雲</option><option value="7">真空</option><option value="8">闇</option></select></label>
+<button class="b" id="rs">散らす</button><button class="b" id="fs">全画面</button>
+<div id="fps"></div>
+</div>
+<script>
+"use strict";
+const $=id=>document.getElementById(id),v=id=>+$(id).value;
+const cv=$('c'),gl=cv.getContext('webgl2',{antialias:false,preserveDrawingBuffer:true,premultipliedAlpha:false});
+const MAXN=1400;
+const VS=`#version 300 es
+in vec2 a;in vec4 i0;in vec4 i1;uniform vec2 res;
+out vec2 vUv;out vec4 vI;out float vR;
+void main(){float c=cos(i0.w),s=sin(i0.w);vec2 p=a*i0.z*1.08;p=vec2(c*p.x-s*p.y,s*p.x+c*p.y);
+  vec2 sp=i0.xy+p;vec2 nd=sp/res*2.-1.;nd.y=-nd.y;gl_Position=vec4(nd,0,1);vUv=a*1.08;vI=i1;vR=i0.z;}`;
+const FS=`#version 300 es
+precision highp float;
+in vec2 vUv;in vec4 vI;in float vR;uniform float uOnly;out vec4 o;
+__HELPERS__
+float sdPoly(vec2 p,vec2 v[7],int n){
+  float d=dot(p-v[0],p-v[0]),sg=1.;
+  for(int i=0;i<7;i++){if(i>=n)break;int j=i==0?n-1:i-1;
+    vec2 e=v[j]-v[i],w=p-v[i],b=w-e*clamp(dot(w,e)/dot(e,e),0.,1.);d=min(d,dot(b,b));
+    bvec3 c=bvec3(p.y>=v[i].y,p.y<v[j].y,e.x*w.y>e.y*w.x);if(all(c)||all(not(c)))sg*=-1.;}
+  return sg*sqrt(d);}
+__UNIS__
+void main(){
+  float seed=vI.x,kind=uOnly>=0.?uOnly:vI.y,t=vI.z,lit=vI.w;
+  vec2 id=vec2(seed,seed*1.37);vec4 a=h4(id),hr=h4(id+5.),hs=h4(id+11.);
+  float nn=a.x<.34?3.:a.x<.72?5.:7.;int n=int(nn);
+  vec2 vv[7];
+  for(int k=0;k<7;k++){if(k>=n)break;float fk=float(k);
+    float ang=6.283*(fk+(h(id+fk*1.37)-.5)*.55)/nn;float rad=.62+.38*h(id+fk*2.71+9.);
+    vv[k]=vec2(cos(ang),sin(ang))*rad;}
+  vec2 uv=vUv;float px=1.2/max(vR,1.);
+  float sd=sdPoly(uv,vv,n);
+  float inside=smoothstep(px,-px,sd);
+  if(inside<=0.)discard;
+  float lv=.5+.5*lit,shape;
+  if(kind<.5)shape=uQuantum(uv,t,hr,hs,lv);
+  else if(kind<1.5)shape=uSenko(uv,t,hr,px);
+  else if(kind<2.5)shape=uMoon(uv,t,hr,px);
+  else if(kind<3.5)shape=uTunnel(uv,t,hr);
+  else if(kind<4.5)shape=uRelief(uv,t,hr);
+  else if(kind<5.5)shape=uRings(uv,t,hr,px);
+  else if(kind<6.5)shape=uCloud(uv,t,hr);
+  else if(kind<7.5)shape=uVac(uv,t,hr,px);
+  else shape=uVoid(uv,t,hr,px);
+  float rim=exp(-abs(sd)/(px*1.5))*.18;
+  float b=(shape*.6*(.35+.75*lit)+rim)*inside;
+  b+=(h(gl_FragCoord.xy+fract(t)*91.)-.5)/255.;
+  o=vec4(vec3(b)*vec3(.93,.95,1.),inside);}`.replace('__HELPERS__',"float h(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}\nvec4 h4(vec2 p){return fract(sin(vec4(dot(p,vec2(127.1,311.7)),dot(p,vec2(269.5,183.3)),dot(p,vec2(419.2,371.9)),dot(p,vec2(91.7,251.3))))*43758.5453);}\nfloat vz(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);}\n").replace('__UNIS__',"/* ---------- \u5b87\u5b99\uff1a\u65ad\u7247\u306e\u4e2d\u306b\u63cf\u304b\u308c\u308b\u4e16\u754c\u3002uv \u306f -1..1\u3001t \u306f\u305d\u306e\u65ad\u7247\u306e\u6642\u523b ---------- */\nfloat uQuantum(vec2 uv,float t,vec4 hr,vec4 hs,float lv){\n  float R=2.6+lv*13.;vec3 p=vec3(uv*R,(hr.w-.5)*R*.6);\n  float rr=length(p)+1e-4,e1=exp(-rr),e2=exp(-rr*.5),e3=exp(-rr/3.);float x=p.x/rr,y=p.y/rr,z=p.z/rr;\n  float b0=e1,b1=(2.-rr)*e2*.4,b2=rr*e2*x*.3,b3=rr*e2*y*.3,b4=rr*rr*e3*x*y*.05,b5=rr*rr*e3*(3.*z*z-1.)*.02,b6=rr*rr*e3*(x*x-y*y)*.04;\n  float w0=1.-lv*.7,w1=smoothstep(.05,.4,lv),w2=smoothstep(.25,.7,lv),w3=smoothstep(.55,1.,lv);\n  vec2 s=w0*vec2(1,0)*b0;\n  s+=w1*b1*vec2(cos(hr.y*6.28+t*.9),sin(hr.y*6.28+t*.9));\n  s+=w1*b2*vec2(cos(hr.z*6.28+t*1.1),sin(hr.z*6.28+t*1.1))*(.4+hs.x*1.2);\n  s+=w1*b3*vec2(cos(hs.y*6.28+t*1.05),sin(hs.y*6.28+t*1.05))*(.4+hs.y*1.2);\n  s+=w2*b4*vec2(cos(hs.z*6.28+t*1.4),sin(hs.z*6.28+t*1.4));\n  s+=w3*b5*vec2(cos(hs.w*6.28+t*1.7),sin(hs.w*6.28+t*1.7));\n  s+=w3*b6*vec2(cos(hr.w*6.28+t*1.6),sin(hr.w*6.28+t*1.6));\n  return 1.-exp(-dot(s,s)*(14.+lv*20.));}\nfloat uSenko(vec2 uv,float t,vec4 hr,float px){ /* \u95c7\u306b\u4e00\u3064\u306e\u7389\u3002\u706b\u82b1\u306f\u679d\u5206\u304b\u308c\u3057\u3066\u3059\u3050\u6d88\u3048\u308b */\n  vec2 c=vec2((hr.x-.5)*.3,.15+(hr.y-.5)*.2);float d=length(uv-c);\n  float br=.07+.03*sin(t*7.+hr.z*9.);\n  float v=smoothstep(br+px,br-px,d)*1.2+.25*exp(-d*9.);\n  float ph=fract(t*.12+hr.w);\n  for(int k=0;k<9;k++){float fk=float(k);float a=h(vec2(fk,floor(t*3.+hr.z*7.)))*6.283;\n    vec2 dir=vec2(cos(a),sin(a)-.25);float len=.25+.45*h(vec2(fk,hr.x));float life=fract(t*3.+fk*.13);\n    vec2 q=uv-c;float al=dot(q,normalize(dir));float pr=length(q-normalize(dir)*al);\n    float seg=step(0.,al)*step(al,len*life)*smoothstep(px*1.8,0.,pr)*(1.-life);\n    vec2 bp=c+normalize(dir)*len*life*.6;vec2 bd=normalize(dir+vec2(.6,-.4));float al2=dot(uv-bp,bd);\n    seg+=step(0.,al2)*step(al2,.15*life)*smoothstep(px*1.6,0.,length(uv-bp-bd*al2))*(1.-life)*step(.5,life);\n    v+=seg*.9*step(.15,ph)*step(ph,.85);}\n  return v*(1.-smoothstep(.85,1.,ph));}\nfloat uMoon(vec2 uv,float t,vec4 hr,float px){vec2 c=vec2(hr.x-.5,hr.y-.5)*.5;float d=length(uv-c);\n  return smoothstep(.2+px,.2-px,d)*(.9+.1*vz(uv*9.+hr.z*20.))+.35*exp(-pow((d-.62)/.05,2.))+.25*exp(-d*3.);}\nfloat uTunnel(vec2 uv,float t,vec4 hr){vec2 c=vec2(hr.x-.5,hr.y-.5)*.4;vec2 q=uv-c;float rr=length(q)+.02,a=atan(q.y,q.x);\n  float z=.35/rr+t*(.6+hr.z);float rings=smoothstep(.0,.15,abs(fract(z)-.5))*(.6+.4*vz(vec2(a*3.,floor(z))));\n  float wall=.5+.5*vz(vec2(a*6.+hr.w*9.,z*2.));return (1.-rings*.7)*wall*smoothstep(.05,.5,rr)*1.1;}\nfloat uRelief(vec2 uv,float t,vec4 hr){vec2 p=uv*2.2+hr.xy*20.;float e=.02;\n  float a=vz(p)*.6+vz(p*2.1)*.3+vz(p*4.3)*.1,bx=vz(p+vec2(e,0))*.6+vz((p+vec2(e,0))*2.1)*.3+vz((p+vec2(e,0))*4.3)*.1,by=vz(p+vec2(0,e))*.6+vz((p+vec2(0,e))*2.1)*.3+vz((p+vec2(0,e))*4.3)*.1;\n  vec3 n=normalize(vec3((a-bx)/e,(a-by)/e,1.5));vec3 L=normalize(vec3(cos(t*.2+hr.z*6.),sin(t*.2+hr.z*6.),.6));\n  float d=max(0.,dot(n,L));return pow(d,3.)*1.3+.05;}\nfloat uRings(vec2 uv,float t,vec4 hr,float px){float v=0.;\n  for(int k=0;k<3;k++){float fk=float(k);vec2 c=vec2(sin(t*.3+fk*2.+hr.x*6.),cos(t*.23+fk*1.7+hr.y*6.))*.35;\n    float an=t*.2+fk+hr.z*3.,sq=.3+.6*h(vec2(fk,hr.w));vec2 q=uv-c;q=mat2(cos(an),-sin(an),sin(an),cos(an))*q;q.y/=sq;\n    float d=abs(length(q)-(.25+.2*h(vec2(fk,hr.x))));v+=smoothstep(px*2.5,0.,d*sq)*.9;}\n  return v;}\nfloat uCloud(vec2 uv,float t,vec4 hr){vec2 p=uv*1.6+hr.xy*30.+vec2(t*.05,0.);\n  float w=vz(p*.8)*.9;float n=vz(p+w)*.5+vz((p+w)*2.1)*.25+vz((p+w)*4.2)*.15+vz((p+w)*8.3)*.1;\n  float D=smoothstep(.45,.75,n);vec2 lc=vec2(hr.z-.5,hr.w-.5)*1.2;float il=exp(-length(uv-lc)*2.);\n  return (D*.3+D*(1.-D)*3.)*il+.4*exp(-length(uv-lc)*6.);}\nfloat uVac(vec2 uv,float t,vec4 hr,float px){float v=0.;\n  for(int k=0;k<4;k++){float fk=float(k),ep=floor(t*.8+fk*.37+hr.x);float u=fract(t*.8+fk*.37+hr.x);\n    vec2 c=vec2(h(vec2(ep,fk)),h(vec2(fk,ep+3.)))*1.6-.8;vec2 o=vec2(cos(fk+ep),sin(fk+ep))*.12*sin(u*3.14);\n    v+=(smoothstep(px*2.,0.,length(uv-c-o))+smoothstep(px*2.,0.,length(uv-c+o)))*sin(u*3.14);}\n  return v;}\nfloat uVoid(vec2 uv,float t,vec4 hr,float px){vec2 c=vec2(hr.x-.5,hr.y-.5)*1.4;return smoothstep(px*1.5,0.,length(uv-c))*.8*(.6+.4*sin(t*.5+hr.z*9.));}\n");
+const FADE_VS=`#version 300 es
+in vec2 a;void main(){gl_Position=vec4(a,0,1);}`;
+const FADE_FS=`#version 300 es
+precision highp float;uniform float uA;out vec4 o;void main(){o=vec4(0,0,0,uA);}`;
+const mk=(vs,fs)=>{const sh=(k,s)=>{const x=gl.createShader(k);gl.shaderSource(x,s);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))throw gl.getShaderInfoLog(x);return x;};
+  const p=gl.createProgram();gl.attachShader(p,sh(gl.VERTEX_SHADER,vs));gl.attachShader(p,sh(gl.FRAGMENT_SHADER,fs));gl.bindAttribLocation(p,0,'a');gl.linkProgram(p);return p;};
+const P=mk(VS,FS),PF=mk(FADE_VS,FADE_FS);
+const quad=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,quad);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+const vao=gl.createVertexArray();gl.bindVertexArray(vao);
+gl.bindBuffer(gl.ARRAY_BUFFER,quad);gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+const inst=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,inst);gl.bufferData(gl.ARRAY_BUFFER,MAXN*32,gl.DYNAMIC_DRAW);
+const L0=gl.getAttribLocation(P,'i0'),L1=gl.getAttribLocation(P,'i1');
+gl.enableVertexAttribArray(L0);gl.vertexAttribPointer(L0,4,gl.FLOAT,false,32,0);gl.vertexAttribDivisor(L0,1);
+gl.enableVertexAttribArray(L1);gl.vertexAttribPointer(L1,4,gl.FLOAT,false,32,16);gl.vertexAttribDivisor(L1,1);
+const vaoF=gl.createVertexArray();gl.bindVertexArray(vaoF);gl.bindBuffer(gl.ARRAY_BUFFER,quad);gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+const UR=gl.getUniformLocation(P,'res'),UO=gl.getUniformLocation(P,'uOnly'),UA=gl.getUniformLocation(PF,'uA');
+
+/* 断片：位置・速度・大きさ（そろわない）・回転・宇宙・時刻（位相）・固有の速さ */
+const px=new Float32Array(MAXN),py=new Float32Array(MAXN),vx=new Float32Array(MAXN),vy=new Float32Array(MAXN),
+  R=new Float32Array(MAXN),rot=new Float32Array(MAXN),rv=new Float32Array(MAXN),kind=new Float32Array(MAXN),seed=new Float32Array(MAXN),
+  th=new Float32Array(MAXN),om=new Float32Array(MAXN),lit=new Float32Array(MAXN),rsz=new Float32Array(MAXN),
+  mal=new Float32Array(MAXN),st=new Uint8Array(MAXN),tg=new Int32Array(MAXN),fly=new Float32Array(MAXN),fx0=new Float32Array(MAXN),fy0=new Float32Array(MAXN),zs=new Float32Array(MAXN);
+let W=1,H=1,dpr=1;
+function scatter(){for(let i=0;i<MAXN;i++){px[i]=Math.random()*W;py[i]=Math.random()*H;const a=Math.random()*6.283;vx[i]=Math.cos(a)*20;vy[i]=Math.sin(a)*20;
+  rsz[i]=.35+2.4*Math.pow(Math.random(),2.2);rot[i]=Math.random()*6.283;rv[i]=(Math.random()-.5)*.6;kind[i]=Math.random()*9|0;seed[i]=Math.random()*997;
+  th[i]=Math.random()*20;om[i]=.4+Math.random()*.9;lit[i]=0;vx[i]=vy[i]=0;
+  mal[i]=Math.random()<.05?1:0;st[i]=0;tg[i]=-1;fly[i]=0;zs[i]=1;}}
+const G=new Map();
+/* st：0 静止 ／ 1 にじり寄る侵略 ／ 2 飛び越える侵略 ／ 3 押し出されている */
+function nearestOther(i,N,maxD){let best=-1,bd=1e9;const cx=(px[i]/cellS)|0,cy=(py[i]/cellS)|0;
+  for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++){const b=G.get((cx+dx)+','+(cy+dy));if(!b)continue;
+    for(const j of b){if(j===i||kind[j]===kind[i]||st[j]===2)continue;const d=Math.hypot(px[j]-px[i],py[j]-py[i]);if(d<bd&&d<maxD){bd=d;best=j;}}}return best;}
+let cellS=1;
+function assimilate(i,j){ /* j が i に同化する。j は押し出される */
+  kind[j]=kind[i];th[j]=th[i];
+  const dx=px[j]-px[i],dy=py[j]-py[i],d=Math.hypot(dx,dy)+1e-3,pu=v('pu')*40*dpr;
+  vx[j]=dx/d*pu/Math.sqrt(rsz[j]);vy[j]=dy/d*pu/Math.sqrt(rsz[j]);st[j]=3;
+  if(Math.random()<v('ct'))mal[j]=1;            /* 悪意は広がる */
+  if(Math.random()<.5)mal[i]=Math.max(0,mal[i]-.5);}
+function step(dt,N){
+  const s=v('sz')*dpr;for(let i=0;i<N;i++)R[i]=s*rsz[i];
+  cellS=s*8;G.clear();
+  for(let i=0;i<N;i++){if(st[i]===2)continue;const k=((px[i]/cellS)|0)+','+((py[i]/cellS)|0);let b=G.get(k);if(!b)G.set(k,b=[]);b.push(i);}
+  const sp=v('sp'),mu=v('mu');
+  /* 侵略が始まる：悪意をもつ静止した断片のうち、ごく一部だけ */
+  const bad=[];for(let i=0;i<N;i++)if(mal[i]>.5&&st[i]===0)bad.push(i);
+  let starts=v('ir')*dt*(1+bad.length*.08);
+  while(starts>0&&bad.length){if(Math.random()<starts){const i=bad[Math.random()*bad.length|0];
+      if(true){
+        if(Math.random()<v('lp')){ /* 飛び越える：遠くの、違う宇宙へ */
+          let j=-1;for(let k=0;k<12;k++){const c=Math.random()*N|0;if(c!==i&&kind[c]!==kind[i]&&st[c]!==2&&Math.hypot(px[c]-px[i],py[c]-py[i])>s*14){j=c;break;}}
+          if(j>=0){st[i]=2;tg[i]=j;fly[i]=0;fx0[i]=px[i];fy0[i]=py[i];}}
+        else{const j=nearestOther(i,N,s*9);if(j>=0){st[i]=1;tg[i]=j;}}}}
+    starts-=1;}
+  for(let i=0;i<N;i++){
+    if(st[i]===1){ /* にじり寄る */
+      const j=tg[i];const dx=px[j]-px[i],dy=py[j]-py[i],d=Math.hypot(dx,dy)+1e-3;const cr=14*dpr*sp/Math.sqrt(rsz[i]);
+      vx[i]=dx/d*cr;vy[i]=dy/d*cr;
+      if(d<(R[i]+R[j])*1.25){assimilate(i,j);st[i]=0;vx[i]=vy[i]=0;}
+    }else if(st[i]===2){ /* 飛び越える：弧を描いて、大きく、ほかの上を越えて */
+      const j=tg[i];const dur=1.6/sp;fly[i]+=dt/dur;const u=Math.min(1,fly[i]),e=u<.5?2*u*u:1-Math.pow(-2*u+2,2)/2;
+      px[i]=fx0[i]+(px[j]-fx0[i])*e;py[i]=fy0[i]+(py[j]-fy0[i])*e;zs[i]=1+1.2*Math.sin(u*3.1416);
+      if(u>=1){st[i]=0;zs[i]=1;const dx=px[i]-px[j],dy=py[i]-py[j];px[i]=px[j]-(dx===0?1:0);assimilate(i,j);vx[i]=vy[i]=0;}
+      continue;}
+    /* 触れ合わない：重なったときだけ押される（静止しているものは、押されたときだけ動く） */
+    const cx=(px[i]/cellS)|0,cy=(py[i]/cellS)|0;let sx=0,sy=0;
+    for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++){const b=G.get((cx+dx)+','+(cy+dy));if(!b)continue;
+      for(const j of b){if(j===i||st[j]===2)continue;const ddx=px[j]-px[i],ddy=py[j]-py[i],d=Math.hypot(ddx,ddy)+1e-3,minD=(R[i]+R[j])*1.15;
+        if(d<minD){const f=(minD-d)/d;sx-=ddx*f;sy-=ddy*f;}}}
+    if(st[i]!==1){vx[i]+=sx*8*dt;vy[i]+=sy*8*dt;
+      const fr=Math.exp(-dt*(st[i]===3?1.6:5));vx[i]*=fr;vy[i]*=fr;       /* 摩擦：やがて止まる */
+      if(st[i]===3&&Math.hypot(vx[i],vy[i])<1*dpr)st[i]=0;}
+    else{vx[i]+=sx*4*dt;vy[i]+=sy*4*dt;}
+    px[i]=(px[i]+vx[i]*dt+W)%W;py[i]=(py[i]+vy[i]*dt+H)%H;
+    const mv=Math.hypot(vx[i],vy[i]);rot[i]+=rv[i]*dt*Math.min(1,mv/(10*dpr));   /* 動いているものだけ回る */
+    th[i]+=om[i]*dt*sp*.5;
+    if(Math.random()<mu*dt)kind[i]=Math.random()*9|0;
+  }
+  for(let i=0;i<N;i++){const mv=Math.hypot(vx[i],vy[i])/(30*dpr);lit[i]=Math.min(1,.25+.35*mal[i]*(.5+.5*Math.sin(th[i]*2.))+mv+(st[i]===2?.6:0));}
+}
+const buf=new Float32Array(MAXN*8);
+let last=performance.now(),ft=16;
+function frame(now){requestAnimationFrame(frame);
+  const dt=Math.min(.05,Math.max(0,(now-last)/1000));ft+=((now-last)-ft)*.05;last=now;
+  dpr=Math.min(2,devicePixelRatio||1);const w=innerWidth*dpr|0,h=innerHeight*dpr|0;
+  if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h;const kx=w/W,ky=h/H;W=w;H=h;if(!scattered){scatter();scattered=true;}else for(let i=0;i<MAXN;i++){px[i]*=kx;py[i]*=ky;}}
+  const N=v('n')|0;step(dt,N);
+  /* 飛んでいるものを最後に描く（ほかの上を越える） */
+  const order=[...Array(N).keys()].sort((a,b)=>(st[a]===2)-(st[b]===2));
+  order.forEach((i,k)=>buf.set([px[i],py[i],R[i]*zs[i],rot[i],seed[i],kind[i],th[i],lit[i]],k*8));
+  gl.viewport(0,0,W,H);
+  gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+  gl.useProgram(PF);gl.bindVertexArray(vaoF);gl.uniform1f(UA,1-v('pe'));gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+  gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+  gl.useProgram(P);gl.bindVertexArray(vao);gl.bindBuffer(gl.ARRAY_BUFFER,inst);gl.bufferSubData(gl.ARRAY_BUFFER,0,buf.subarray(0,N*8));
+  gl.uniform2f(UR,W,H);gl.uniform1f(UO,+$('only').value);
+  gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,N);
+  $('fps').textContent=`${(1000/ft).toFixed(0)} fps・断片 ${N}`;}
+let scattered=false;W=innerWidth;H=innerHeight;
+requestAnimationFrame(frame);
+$('rs').onclick=()=>scatter();
+let ui=false;$('tg').onclick=()=>{ui=!ui;$('panel').classList.toggle('hid',!ui);$('tg').textContent=ui?'×':'≡';};
+$('fs').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();
+addEventListener('keydown',e=>{if(e.key==='h'||e.key==='H')$('tg').click();if(e.key==='f'||e.key==='F')$('fs').click();});
+let wl=null;addEventListener('pointerdown',async()=>{try{if('wakeLock'in navigator&&!wl){wl=await navigator.wakeLock.request('screen');wl.addEventListener('release',()=>wl=null);}}catch(e){}});
+</script></body></html>
