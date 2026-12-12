@@ -59,6 +59,15 @@ h2{font-size:13px;color:var(--dim);font-weight:600;margin:14px 0 2px;border-top:
 <label>レンズ中心<input type="range" id="plc" min="-0.12" max="0.12" step="0.001"><output id="oplc"></output></label>
 <label>色にじみ<input type="range" id="pca" min="0" max="0.04" step="0.0005"><output id="opca"></output></label>
 
+<h2>並べ見（メガネの2Dモード）</h2>
+<p class="n">メガネを2Dモードのまま、両目で左右の絵を同時に見ます。目は隣り合う絵を勝手に重ねようとして、重なりきりません。間隔と枚数で、その引っ張られ方を変えます。</p>
+<div class="r"><button id="bTile">並べ見</button></div>
+<label>枚数<input type="range" id="tn" min="2" max="8" step="1"><output id="otn"></output></label>
+<label>大きさ<input type="range" id="tsz" min="0.15" max="1" step="0.01"><output id="otsz"></output></label>
+<label>間隔<input type="range" id="tg" min="-0.5" max="1" step="0.005"><output id="otg"></output></label>
+<label>間隔の揺れ<input type="range" id="tw" min="0" max="0.5" step="0.005"><output id="otw"></output></label>
+<label>揺れの速さ<input type="range" id="tr" min="0.01" max="1" step="0.01"><output id="otr"></output></label>
+
 <h2>見せる世界</h2>
 <div class="r"><select id="src" aria-label="見せる世界">
 <option value="0">銀の起伏</option><option value="1">闇に浮かぶ点</option><option value="2">波打つ縞</option><option value="3">両目でしか見えない形</option><option value="4">カメラ（部屋）</option>
@@ -87,7 +96,7 @@ h2{font-size:13px;color:var(--dim);font-weight:600;margin:14px 0 2px;border-top:
 
 <h2>ゆっくり変化させる</h2>
 <div class="r"><select id="swp" aria-label="変化させる値">
-<option value="ipd">目の距離</option><option value="vd">縦ずれ</option><option value="hd">横ずれ</option><option value="rot">回転</option><option value="sc">大きさ</option><option value="bl">ぼかし</option><option value="dm">暗さ</option><option value="dl">遅れ</option><option value="fl">落下の速さ</option>
+<option value="tg">並べの間隔</option><option value="tsz">並べの大きさ</option><option value="ipd">目の距離</option><option value="vd">縦ずれ</option><option value="hd">横ずれ</option><option value="rot">回転</option><option value="sc">大きさ</option><option value="bl">ぼかし</option><option value="dm">暗さ</option><option value="dl">遅れ</option><option value="fl">落下の速さ</option>
 </select><button id="bSwp">開始</button></div>
 <label>かける時間<input type="range" id="st" min="10" max="600" step="10"><output id="ost"></output></label>
 <div id="sw"><i id="swi"></i></div>
@@ -101,7 +110,7 @@ h2{font-size:13px;color:var(--dim);font-weight:600;margin:14px 0 2px;border-top:
 <button id="bMic">マイク</button><button id="bFile">音声ファイル</button>
 <input type="file" id="fi" accept="audio/*" hidden>
 <select id="tgt" aria-label="音で動かす対象">
-<option value="">対象なし</option><option value="ipd">目の距離</option><option value="vd">縦ずれ</option><option value="hd">横ずれ</option><option value="rot">回転</option><option value="sc">大きさ</option><option value="bl">ぼかし</option><option value="dm">暗さ</option><option value="dl">遅れ</option><option value="fl">落下の速さ</option><option value="amp">起伏</option>
+<option value="">対象なし</option><option value="tg">並べの間隔</option><option value="tsz">並べの大きさ</option><option value="ipd">目の距離</option><option value="vd">縦ずれ</option><option value="hd">横ずれ</option><option value="rot">回転</option><option value="sc">大きさ</option><option value="bl">ぼかし</option><option value="dm">暗さ</option><option value="dl">遅れ</option><option value="fl">落下の速さ</option><option value="amp">起伏</option>
 </select>
 </div>
 <label>効き<input type="range" id="amt" min="0" max="1" step="0.01"><output id="oamt"></output></label>
@@ -114,20 +123,20 @@ const cv=$('c'),gl=cv.getContext('webgl2',{antialias:false});
 const msg=t=>$('m').textContent=t;
 if(!gl){msg('このブラウザはWebGL2に対応していません。');throw new Error('no webgl2')}
 
-const D={ipd:Math.log10(0.065),vd:0,hd:0,rot:0,sc:1,bl:0,dm:0,dl:0,fl:0.15,amp:0.7,lh:0.18,rs:0.5,amt:0.5,st:120,pk1:0.22,pk2:0.24,pz:1,plc:0,pca:0.015,rf:38};
-const S=Object.assign({},D),B={swap:false,occL:false,occR:false,opp:false,cross:false,ps:false,grid:false};
-const RANGE={ipd:[-4,2],vd:[-0.3,0.3],hd:[-0.3,0.3],rot:[-45,45],sc:[0.5,2],bl:[0,0.05],dm:[0,1],dl:[0,60],fl:[-2,2],amp:[0.1,2]};
-const NAME={ipd:'目の距離',vd:'縦ずれ',hd:'横ずれ',rot:'回転',sc:'大きさ',bl:'ぼかし',dm:'暗さ',dl:'遅れ',fl:'落下',amp:'起伏'};
+const D={ipd:Math.log10(0.065),vd:0,hd:0,rot:0,sc:1,bl:0,dm:0,dl:0,fl:0.15,amp:0.7,lh:0.18,rs:0.5,amt:0.5,st:120,pk1:0.22,pk2:0.24,pz:1,plc:0,pca:0.015,rf:38,tn:2,tsz:1,tg:0,tw:0,tr:0.1};
+const S=Object.assign({},D),B={swap:false,occL:false,occR:false,opp:false,cross:false,ps:false,grid:false,tile:false};
+const RANGE={tg:[-0.5,1],tsz:[0.15,1],ipd:[-4,2],vd:[-0.3,0.3],hd:[-0.3,0.3],rot:[-45,45],sc:[0.5,2],bl:[0,0.05],dm:[0,1],dl:[0,60],fl:[-2,2],amp:[0.1,2]};
+const NAME={tg:'並べの間隔',tsz:'並べの大きさ',ipd:'目の距離',vd:'縦ずれ',hd:'横ずれ',rot:'回転',sc:'大きさ',bl:'ぼかし',dm:'暗さ',dl:'遅れ',fl:'落下',amp:'起伏'};
 const SRC=['銀の起伏','闇に浮かぶ点','波打つ縞','両目でしか見えない形','カメラ'];
 const ipdTxt=v=>{const m=10**v;return m<0.01?(m*1000).toFixed(2)+'mm':m<1?(m*100).toFixed(1)+'cm':m.toFixed(1)+'m'};
-const fmt={ipd:ipdTxt,rot:v=>(+v).toFixed(1)+'°',dl:v=>String(v),sc:v=>(+v).toFixed(2),bl:v=>(+v*1000).toFixed(1),st:v=>v+'秒'};
+const fmt={tn:v=>v+'枚',tr:v=>(+v).toFixed(2)+'Hz',ipd:ipdTxt,rot:v=>(+v).toFixed(1)+'°',dl:v=>String(v),sc:v=>(+v).toFixed(2),bl:v=>(+v*1000).toFixed(1),st:v=>v+'秒'};
 const ids=Object.keys(D);
 const show=k=>$('o'+k).textContent=(fmt[k]||(v=>(+v).toFixed(2)))(S[k]);
 function syncUI(){for(const k of ids){$(k).value=S[k];show(k)}
-for(const [b,k] of [['bSwap','swap'],['bOccL','occL'],['bOccR','occR'],['bOpp','opp'],['bCross','cross'],['bPs','ps'],['bGrid','grid']])$(b).classList.toggle('on',B[k])}
+for(const [b,k] of [['bSwap','swap'],['bOccL','occL'],['bOccR','occR'],['bOpp','opp'],['bCross','cross'],['bPs','ps'],['bGrid','grid'],['bTile','tile']])$(b).classList.toggle('on',B[k])}
 for(const k of ids)$(k).addEventListener('input',e=>{S[k]=+e.target.value;show(k);if(k==='rs')resize()});
 const tog=k=>{B[k]=!B[k];syncUI()};
-for(const [b,k] of [['bSwap','swap'],['bOccL','occL'],['bOccR','occR'],['bOpp','opp'],['bCross','cross'],['bPs','ps'],['bGrid','grid']])$(b).onclick=()=>tog(k);
+for(const [b,k] of [['bSwap','swap'],['bOccL','occL'],['bOccR','occR'],['bOpp','opp'],['bCross','cross'],['bPs','ps'],['bGrid','grid'],['bTile','tile']])$(b).onclick=()=>tog(k);
 $('bReset').onclick=()=>{Object.assign(S,D);for(const k in B)B[k]=false;sweep=null;syncUI();resize()};
 const full=()=>{const d=document;const r=d.fullscreenElement?d.exitFullscreen():d.documentElement.requestFullscreen?.();r?.catch?.(()=>msg('全画面にできませんでした。ブラウザで直接開いてください。'))};
 $('bFull').onclick=full;
@@ -158,11 +167,11 @@ syncUI();msg('サイコロ：'+keys.map(k=>NAME[k]).join('・')+(B.swap?'・逆�
 
 /* log */
 const log=[];
-function snap(){const o={time:new Date().toLocaleTimeString('ja-JP'),src:+$('src').value,swap:B.swap,occL:B.occL,occR:B.occR,opp:B.opp};for(const k of Object.keys(RANGE))o[k]=+(+S[k]).toFixed(4);return o}
+function snap(){const o={time:new Date().toLocaleTimeString('ja-JP'),src:+$('src').value,swap:B.swap,occL:B.occL,occR:B.occR,opp:B.opp,tile:B.tile,tn:S.tn,tw:S.tw,tr:S.tr};for(const k of Object.keys(RANGE))o[k]=+(+S[k]).toFixed(4);return o}
 function desc(o){const ch=Object.keys(RANGE).filter(k=>k!=='amp'&&Math.abs(o[k]-D[k])>1e-3).map(k=>NAME[k]+' '+(fmt[k]||(v=>(+v).toFixed(3)))(o[k]));
-if(o.swap)ch.push('逆視');if(o.opp)ch.push('逆向き');if(o.occL)ch.push('左塞ぎ');if(o.occR)ch.push('右塞ぎ');return ch.join('、')||'初期値のまま'}
+if(o.tile)ch.unshift('並べ見'+o.tn+'枚');if(o.swap)ch.push('逆視');if(o.opp)ch.push('逆向き');if(o.occL)ch.push('左塞ぎ');if(o.occR)ch.push('右塞ぎ');return ch.join('、')||'初期値のまま'}
 function drawLog(){const ul=$('log');ul.textContent='';log.forEach((o,i)=>{const li=document.createElement('li');const b=document.createElement('b');b.textContent=o.time+'　'+SRC[o.src];li.append(b,document.createElement('br'),document.createTextNode(desc(o)));li.onclick=()=>restore(i);ul.prepend(li)})}
-function restore(i){const o=log[i];for(const k of Object.keys(RANGE))S[k]=o[k];for(const k of ['swap','occL','occR','opp'])B[k]=o[k];$('src').value=String(o.src);syncUI();msg(o.time+'の設定に戻しました。')}
+function restore(i){const o=log[i];for(const k of Object.keys(RANGE))S[k]=o[k];for(const k of ['swap','occL','occR','opp','tile'])B[k]=!!o[k];if(o.tn){S.tn=o.tn;S.tw=o.tw;S.tr=o.tr}$('src').value=String(o.src);syncUI();msg(o.time+'の設定に戻しました。')}
 $('bMark').onclick=()=>{log.push(snap());drawLog();msg('記録しました。')};
 $('bCopy').onclick=()=>{const t=JSON.stringify(log,null,1);navigator.clipboard?.writeText(t).then(()=>msg('記録をコピーしました（'+log.length+'件）。'),()=>msg('コピーできませんでした。'))};
 
@@ -259,7 +268,7 @@ function eff(k){if(!an||$('tgt').value!==k)return S[k];const [a,b]=RANGE[k];retu
 function scene(o,eye,flow,amp,src){gl.bindFramebuffer(gl.FRAMEBUFFER,o.f);gl.viewport(0,0,ew,eh);gl.useProgram(SP.p);
 gl.uniform2f(SP.u.uRes,ew,eh);gl.uniform1f(SP.u.uEye,eye);gl.uniform2f(SP.u.uFlow,flow[0],flow[1]);gl.uniform1f(SP.u.uAmp,amp);gl.uniform1f(SP.u.uLh,S.lh);gl.uniform1i(SP.u.uSrc,src);gl.uniform1f(SP.u.uRf,S.rf);
 gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,camTex);gl.uniform1i(SP.u.uCam,0);gl.uniform1f(SP.u.uCamAsp,vid&&vid.videoHeight?vid.videoWidth/vid.videoHeight:1.78);gl.drawArrays(gl.TRIANGLES,0,3)}
-function comp(t,x,off,rot,sc,bl,dm,occ){gl.viewport(x,0,cv.width/2,cv.height);gl.useProgram(CP.p);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,t);
+function comp(t,x,off,rot,sc,bl,dm,occ,y=0,w=cv.width/2,h=cv.height){gl.viewport(x,y,w,h);gl.useProgram(CP.p);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,t);
 gl.uniform1i(CP.u.uT,0);gl.uniform2f(CP.u.uOff,off[0],off[1]);gl.uniform1f(CP.u.uRot,rot);gl.uniform1f(CP.u.uSc,sc);gl.uniform1f(CP.u.uBl,bl);gl.uniform1f(CP.u.uDm,dm);gl.uniform1f(CP.u.uOcc,occ?1:0);gl.uniform1f(CP.u.uAsp,(cv.width/2)/cv.height);gl.uniform1i(CP.u.uPs,B.ps?1:0);gl.uniform1i(CP.u.uGrid,B.grid?1:0);gl.uniform1f(CP.u.uK1,S.pk1);gl.uniform1f(CP.u.uK2,S.pk2);gl.uniform1f(CP.u.uZm,S.pz);gl.uniform1f(CP.u.uLc,S.plc);gl.uniform1f(CP.u.uCa,S.pca);gl.uniform1f(CP.u.uSide,x===0?1:-1);gl.drawArrays(gl.TRIANGLES,0,3)}
 function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;runSweep(now);
 if(an){an.getFloatTimeDomainData(buf);let s=0;for(let i=0;i<buf.length;i++)s+=buf[i]*buf[i];const r=Math.min(1,Math.sqrt(s/buf.length)*4);lev+=(r-lev)*(r>lev?.4:.06)}
@@ -273,9 +282,15 @@ head=(head+1)%N;scene(ring[head],ipd/2,flowR,amp,src);
 const d=Math.round(eff('dl')),tR=ring[(head-d+N)%N].t;
 let L=texL.t,R=tR;if(B.swap)[L,R]=[R,L];
 gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.clearColor(0,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT);
-const xl=(B.cross&&!B.ps)?cv.width/2:0,xr=(B.cross&&!B.ps)?0:cv.width/2;
+if(B.tile){gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE);const n=S.tn|0,ew2=cv.width/2,asp=ew2/cv.height;
+const g=eff('tg')+S.tw*Math.sin(now/1000*S.tr*6.2832);
+const w=Math.max(8,ew2*2/(n+(n-1)*Math.max(0,g))*eff('tsz')),h=w/asp,step=w*(1+g);
+const x0=(cv.width-(step*(n-1)+w))/2,y0=(cv.height-h)/2;
+for(let i=0;i<n;i++){const x=Math.round(x0+i*step);if(i%2===0)comp(L,x,[0,0],0,1,0,0,B.occL,Math.round(y0),Math.round(w),Math.round(h));
+else comp(R,x,[eff('hd'),eff('vd')],eff('rot')*Math.PI/180,eff('sc'),eff('bl'),eff('dm'),B.occR,Math.round(y0),Math.round(w),Math.round(h))}gl.disable(gl.BLEND)}
+else{const xl=(B.cross&&!B.ps)?cv.width/2:0,xr=(B.cross&&!B.ps)?0:cv.width/2;
 comp(L,xl,[0,0],0,1,0,0,B.occL);
-comp(R,xr,[eff('hd'),eff('vd')],eff('rot')*Math.PI/180,eff('sc'),eff('bl'),eff('dm'),B.occR);
+comp(R,xr,[eff('hd'),eff('vd')],eff('rot')*Math.PI/180,eff('sc'),eff('bl'),eff('dm'),B.occR);}
 requestAnimationFrame(frame)}
 syncUI();resize();if(matchMedia('(pointer:coarse)').matches){$('p').classList.add('h');B.ps=false}requestAnimationFrame(frame);
 }
