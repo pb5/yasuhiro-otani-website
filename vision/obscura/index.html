@@ -28,6 +28,7 @@ button.on{background:#555;color:#fff}
 <label>目の慣れ（秒）<input type="range" id="adapt" min="0" max="300" step="5" value="90"></label>
 <label>壁の粗さ<input type="range" id="wall" min="0" max="1" step="0.01" value="0.35"></label>
 <label>皿のくぼみ<input type="range" id="bowl" min="0" max="1" step="0.01" value="0.6"></label>
+<label>色<input type="range" id="sat" min="0" max="1" step="0.01" value="0"></label>
 <label>周辺の暗さ<input type="range" id="vig" min="0" max="1" step="0.01" value="0.6"></label>
 <div><button id="bDish" class="on">丸い皿</button><button id="bInv" class="on">逆さま</button><button id="bSbs">メガネ用に左右</button><button id="bCam">カメラ切替</button><button id="bFs">全画面</button></div>
 <p style="font-size:11px;margin:6px 0 0">画面をタップするとこのパネルが出たり消えたりします</p>
@@ -43,7 +44,7 @@ $('start').onclick=async()=>{try{await openCam();$('start').remove()}catch(e){$(
 const vs=`#version 300 es
 in vec2 p;out vec2 v;void main(){v=p*.5+.5;gl_Position=vec4(p,0,1);}`;
 const fs=`#version 300 es
-precision highp float;in vec2 v;uniform sampler2D T;uniform float uDish,uBowl,uHole,uLit,uWall,uVig,uInv,uAsp,uVAsp,uTime;out vec4 o;
+precision highp float;in vec2 v;uniform sampler2D T;uniform float uSat,uDish,uBowl,uHole,uLit,uWall,uVig,uInv,uAsp,uVAsp,uTime;out vec4 o;
 float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+1.),f.x),f.y);}
 vec3 tap(vec2 q){return texture(T,clamp(q,0.,1.)).rgb;}
@@ -67,7 +68,7 @@ void main(){vec2 q=v;vec2 e0=(v-.5)*vec2(uAsp,1.);float rr=length(e0)/.47;float 
  col+=uWall*.012*vec3(n(v*900.+uTime*.0));
  // falloff toward the edges of the projection
  vec2 e=(v-.5)*vec2(uAsp,1.);col*=1.-uVig*smoothstep(.2,.9,length(e));
- col*=dshade;col*=vec3(1.02,1.,.96);
+ col=mix(vec3(dot(col,vec3(.299,.587,.114))),col,uSat*mix(.3,1.,uLit));col*=dshade;col*=vec3(1.02,1.,.96);
  o=vec4(col,1);}`;
 function sh(t,s){const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))throw gl.getShaderInfoLog(x);return x}
 const pr=gl.createProgram();gl.attachShader(pr,sh(gl.VERTEX_SHADER,vs));gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,fs));gl.linkProgram(pr);gl.useProgram(pr);
@@ -75,7 +76,7 @@ const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRA
 const loc=gl.getAttribLocation(pr,'p');gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
 const tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex);
 for(const [k,v] of [[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]])gl.texParameteri(gl.TEXTURE_2D,k,v);
-const U={};for(const n of ['uHole','uLit','uWall','uVig','uInv','uDish','uBowl','uAsp','uVAsp','uTime'])U[n]=gl.getUniformLocation(pr,n);
+const U={};for(const n of ['uHole','uLit','uWall','uVig','uInv','uSat','uDish','uBowl','uAsp','uVAsp','uTime'])U[n]=gl.getUniformLocation(pr,n);
 function resize(){const d=Math.min(devicePixelRatio||1,2);cv.width=innerWidth*d;cv.height=innerHeight*d}
 addEventListener('resize',resize);resize();
 function frame(now){requestAnimationFrame(frame);
@@ -84,7 +85,7 @@ function frame(now){requestAnimationFrame(frame);
  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,video);
  const ad=+$('adapt').value,el=(now-t0)/1000,lit=ad<=0?1:Math.min(1,.02+Math.pow(el/ad,1.6));
  gl.uniform1f(U.uHole,+$('hole').value);gl.uniform1f(U.uLit,lit);gl.uniform1f(U.uWall,+$('wall').value);
- gl.uniform1f(U.uVig,+$('vig').value);gl.uniform1f(U.uInv,inv?1:0);gl.uniform1f(U.uDish,dish?1:0);gl.uniform1f(U.uBowl,+$('bowl').value);gl.uniform1f(U.uVAsp,video.videoWidth/video.videoHeight);gl.uniform1f(U.uTime,now/1000);
+ gl.uniform1f(U.uVig,+$('vig').value);gl.uniform1f(U.uInv,inv?1:0);gl.uniform1f(U.uDish,dish?1:0);gl.uniform1f(U.uSat,+$('sat').value);gl.uniform1f(U.uBowl,+$('bowl').value);gl.uniform1f(U.uVAsp,video.videoWidth/video.videoHeight);gl.uniform1f(U.uTime,now/1000);
  const views=sbs?[[0,cv.width/2],[cv.width/2,cv.width/2]]:[[0,cv.width]];
  for(const [x,w] of views){gl.viewport(x,0,w,cv.height);gl.uniform1f(U.uAsp,w/cv.height);gl.drawArrays(gl.TRIANGLE_STRIP,0,4)}}
 requestAnimationFrame(frame);
