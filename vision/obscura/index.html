@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="robots" content="noindex">
+<title>暗い部屋</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;color:#aaa;font:14px/1.6 "Hiragino Mincho ProN","Shippori Mincho",serif}
+canvas{position:fixed;inset:0;width:100vw;height:100vh;display:block;touch-action:none}
+#start{position:fixed;inset:0;display:grid;place-items:center;text-align:center;z-index:2;background:#000;cursor:pointer}
+#start p{margin:.4em 0}
+#p{position:fixed;left:12px;bottom:12px;background:rgba(0,0,0,.6);padding:10px 12px;border-radius:6px;z-index:3;width:250px}
+#p.h{display:none}
+label{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:4px 0}
+input[type=range]{width:130px}
+button{background:#222;color:#ccc;border:1px solid #444;border-radius:4px;padding:4px 8px;margin:2px 2px 2px 0;font:inherit;font-size:12px}
+button.on{background:#555;color:#fff}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="start"><div><p>暗い部屋</p><p style="font-size:12px">タップするとカメラを開きます<br>景色の見える窓辺に置いてください</p></div></div>
+<div id="p" class="h">
+<label>穴の大きさ<input type="range" id="hole" min="0" max="1" step="0.01" value="0.35"></label>
+<label>目の慣れ（秒）<input type="range" id="adapt" min="0" max="300" step="5" value="90"></label>
+<label>壁の粗さ<input type="range" id="wall" min="0" max="1" step="0.01" value="0.35"></label>
+<label>周辺の暗さ<input type="range" id="vig" min="0" max="1" step="0.01" value="0.6"></label>
+<div><button id="bInv" class="on">逆さま</button><button id="bSbs">メガネ用に左右</button><button id="bCam">カメラ切替</button><button id="bFs">全画面</button></div>
+<p style="font-size:11px;margin:6px 0 0">画面をタップするとこのパネルが出たり消えたりします</p>
+</div>
+<script>
+const $=id=>document.getElementById(id),cv=$('c'),gl=cv.getContext('webgl2');
+const video=document.createElement('video');video.playsInline=true;video.muted=true;
+let facing='environment',stream=null,t0=0,inv=true,sbs=false;
+async function openCam(){if(stream)stream.getTracks().forEach(t=>t.stop());
+ stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1920},height:{ideal:1080}},audio:false});
+ video.srcObject=stream;await video.play();t0=performance.now()}
+$('start').onclick=async()=>{try{await openCam();$('start').remove()}catch(e){$('start').innerHTML='<p>カメラを開けませんでした<br>'+e.message+'</p>'}};
+const vs=`#version 300 es
+in vec2 p;out vec2 v;void main(){v=p*.5+.5;gl_Position=vec4(p,0,1);}`;
+const fs=`#version 300 es
+precision highp float;in vec2 v;uniform sampler2D T;uniform float uHole,uLit,uWall,uVig,uInv,uAsp,uVAsp,uTime;out vec4 o;
+float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+1.),f.x),f.y);}
+vec3 tap(vec2 q){return texture(T,clamp(q,0.,1.)).rgb;}
+void main(){vec2 q=v;
+ // cover-fit video into the view
+ float s=uAsp/uVAsp;vec2 c=q-.5;if(s>1.)c.y/=s;else c.x*=s;q=c+.5;
+ if(uInv>.5)q=1.-q; // camera obscura: upside down and mirrored
+ q.y=1.-q.y;
+ // pinhole: larger hole = brighter but softer
+ float r=mix(.0005,.012,uHole);vec3 col=vec3(0);float w=0.;
+ for(int i=0;i<16;i++){float a=float(i)*2.39996;float d=sqrt((float(i)+.5)/16.);vec2 o=vec2(cos(a),sin(a))*d*r;col+=tap(q+o);w+=1.;}
+ col/=w;
+ float bright=mix(.18,.9,uHole);col*=bright;
+ // the eye adapting to the dark
+ col*=uLit;col=pow(col,vec3(mix(1.6,1.,uLit)));
+ // plaster wall
+ float g=n(v*vec2(uAsp,1.)*180.)*.6+n(v*vec2(uAsp,1.)*40.)*.4;col*=1.-uWall*.35*(g-.5)*2.;
+ col+=uWall*.012*vec3(n(v*900.+uTime*.0));
+ // falloff toward the edges of the projection
+ vec2 e=(v-.5)*vec2(uAsp,1.);col*=1.-uVig*smoothstep(.2,.9,length(e));
+ col*=vec3(1.02,1.,.96);
+ o=vec4(col,1);}`;
+function sh(t,s){const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))throw gl.getShaderInfoLog(x);return x}
+const pr=gl.createProgram();gl.attachShader(pr,sh(gl.VERTEX_SHADER,vs));gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,fs));gl.linkProgram(pr);gl.useProgram(pr);
+const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+const loc=gl.getAttribLocation(pr,'p');gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
+const tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex);
+for(const [k,v] of [[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]])gl.texParameteri(gl.TEXTURE_2D,k,v);
+const U={};for(const n of ['uHole','uLit','uWall','uVig','uInv','uAsp','uVAsp','uTime'])U[n]=gl.getUniformLocation(pr,n);
+function resize(){const d=Math.min(devicePixelRatio||1,2);cv.width=innerWidth*d;cv.height=innerHeight*d}
+addEventListener('resize',resize);resize();
+function frame(now){requestAnimationFrame(frame);
+ gl.clearColor(0,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT);
+ if(!video.videoWidth)return;
+ gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,video);
+ const ad=+$('adapt').value,el=(now-t0)/1000,lit=ad<=0?1:Math.min(1,.02+Math.pow(el/ad,1.6));
+ gl.uniform1f(U.uHole,+$('hole').value);gl.uniform1f(U.uLit,lit);gl.uniform1f(U.uWall,+$('wall').value);
+ gl.uniform1f(U.uVig,+$('vig').value);gl.uniform1f(U.uInv,inv?1:0);gl.uniform1f(U.uVAsp,video.videoWidth/video.videoHeight);gl.uniform1f(U.uTime,now/1000);
+ const views=sbs?[[0,cv.width/2],[cv.width/2,cv.width/2]]:[[0,cv.width]];
+ for(const [x,w] of views){gl.viewport(x,0,w,cv.height);gl.uniform1f(U.uAsp,w/cv.height);gl.drawArrays(gl.TRIANGLE_STRIP,0,4)}}
+requestAnimationFrame(frame);
+$('bInv').onclick=()=>{inv=!inv;$('bInv').classList.toggle('on',inv)};
+$('bSbs').onclick=()=>{sbs=!sbs;$('bSbs').classList.toggle('on',sbs)};
+$('bCam').onclick=async()=>{facing=facing==='environment'?'user':'environment';try{await openCam()}catch(e){}};
+$('bFs').onclick=()=>{const d=document.documentElement;(d.requestFullscreen||d.webkitRequestFullscreen||(()=>{})).call(d)};
+cv.addEventListener('click',()=>$('p').classList.toggle('h'));
+$('adapt').oninput=()=>{t0=performance.now()};
+</script>
+</body>
+</html>
