@@ -27,7 +27,7 @@ button.on{background:#555;color:#fff}
 <label>穴の大きさ<input type="range" id="hole" min="0" max="1" step="0.01" value="0.35"></label>
 <label>目の慣れ（秒）<input type="range" id="adapt" min="0" max="300" step="5" value="90"></label>
 <label>壁の粗さ<input type="range" id="wall" min="0" max="1" step="0.01" value="0.35"></label>
-<label>皿のくぼみ<input type="range" id="bowl" min="0" max="1" step="0.01" value="0.6"></label>
+<label>見下ろす角度<input type="range" id="bowl" min="0" max="1" step="0.01" value="0.55"></label>
 <label>色<input type="range" id="sat" min="0" max="1" step="0.01" value="0"></label>
 <label>周辺の暗さ<input type="range" id="vig" min="0" max="1" step="0.01" value="0.6"></label>
 <div><button id="bDish" class="on">丸い皿</button><button id="bInv" class="on">逆さま</button><button id="bSbs">メガネ用に左右</button><button id="bCam">カメラ切替</button><button id="bFs">全画面</button></div>
@@ -48,12 +48,27 @@ precision highp float;in vec2 v;uniform sampler2D T;uniform float uSat,uDish,uBo
 float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+1.),f.x),f.y);}
 vec3 tap(vec2 q){return texture(T,clamp(q,0.,1.)).rgb;}
-void main(){vec2 q=v;vec2 e0=(v-.5)*vec2(uAsp,1.);float rr=length(e0)/.47;float dshade=1.;
- if(uDish>.5){if(rr>1.){o=vec4(0,0,0,1);return;}
-  float rn=pow(rr,1.+uBowl*.8)*(.5);q=.5+normalize(e0+1e-6)*rn;q.x=(q.x-.5)/uAsp+.5;
-  dshade=mix(1.,.55+.45*sqrt(max(0.,1.-rr*rr)),uBowl)*(1.-smoothstep(.96,1.,rr)*.7)+smoothstep(.97,1.,rr)*.12;}
+void main(){vec2 q=v;float dshade=1.;float A=uAsp;
+ if(uDish>.5){
+  // concave half-sphere (radius 1, rim at z=0), lens straight above at height H, eye standing at the rim
+  float H=3.;float el=radians(mix(25.,90.,uBowl));
+  vec3 E=vec3(0.,-2.6*cos(el),2.6*sin(el)+.0001);vec3 F=normalize(-E);
+  vec3 Rr=normalize(cross(F,vec3(0,0,1)+vec3(0,1e-4,0)));vec3 Up=cross(Rr,F);
+  vec2 sp=(v-.5)*vec2(uAsp,1.)*.95;vec3 d=normalize(F+sp.x*Rr+sp.y*Up);
+  float b=dot(E,d),c=dot(E,E)-1.,disc=b*b-c;
+  if(disc<0.){o=vec4(0,0,0,1);return;}
+  float t1=-b-sqrt(disc),t2=-b+sqrt(disc);vec3 P1=E+t1*d,P=E+t2*d;
+  if(P1.z<-.002||P.z>0.){o=vec4(0,0,0,1);return;}
+  vec2 uv=P.xy/(H-P.z)*H;            // where the lens throws this point of the image
+  q=uv*.5+.5;A=1.;
+  vec3 n=-P;vec3 L=vec3(0,0,H)-P;float dl=length(L);
+  dshade=max(dot(n,L/dl),0.)*(H*H)/(dl*dl);
+  dshade=pow(dshade,.7)*1.4;
+  float rim=smoothstep(-.03,0.,P.z);dshade=mix(dshade,.25,rim);
+  if(length(uv)>1.){dshade*=.15;}
+ }
  // cover-fit video into the view
- float s=uAsp/uVAsp;vec2 c=q-.5;if(s>1.)c.y/=s;else c.x*=s;q=c+.5;
+ float s=A/uVAsp;vec2 c=q-.5;if(s>1.)c.y/=s;else c.x*=s;q=c+.5;
  if(uInv>.5)q=1.-q; // camera obscura: upside down and mirrored
  q.y=1.-q.y;
  // pinhole: larger hole = brighter but softer
