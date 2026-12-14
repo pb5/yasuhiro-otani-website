@@ -28,15 +28,16 @@ button.on{background:#555;color:#fff}
 <label>目の慣れ（秒）<input type="range" id="adapt" min="0" max="300" step="5" value="90"></label>
 <label>壁の粗さ<input type="range" id="wall" min="0" max="1" step="0.01" value="0.35"></label>
 <label>見下ろす角度<input type="range" id="bowl" min="0" max="1" step="0.01" value="0.55"></label>
+<label>皿の深さ<input type="range" id="depth" min="0" max="0.6" step="0.01" value="0.15"></label>
 <label>色<input type="range" id="sat" min="0" max="1" step="0.01" value="0"></label>
 <label>周辺の暗さ<input type="range" id="vig" min="0" max="1" step="0.01" value="0.6"></label>
-<div><button id="bDish" class="on">丸い皿</button><button id="bInv" class="on">逆さま</button><button id="bSbs">メガネ用に左右</button><button id="bCam">カメラ切替</button><button id="bFs">全画面</button></div>
+<div><button id="bDish" class="on">丸い皿</button><button id="bInv" class="on">逆さま</button><button id="bSpin">屋根が回る</button><button id="bSbs">メガネ用に左右</button><button id="bCam">カメラ切替</button><button id="bFs">全画面</button></div>
 <p style="font-size:11px;margin:6px 0 0">画面をタップするとこのパネルが出たり消えたりします</p>
 </div>
 <script>
 const $=id=>document.getElementById(id),cv=$('c'),gl=cv.getContext('webgl2');
 const video=document.createElement('video');video.playsInline=true;video.muted=true;
-let facing='environment',stream=null,t0=0,inv=true,sbs=false,dish=true;
+let facing='environment',stream=null,t0=0,inv=true,sbs=false,dish=true,spin=false;
 async function openCam(){if(stream)stream.getTracks().forEach(t=>t.stop());
  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1920},height:{ideal:1080}},audio:false});
  video.srcObject=stream;await video.play();t0=performance.now()}
@@ -44,7 +45,7 @@ $('start').onclick=async()=>{try{await openCam();$('start').remove()}catch(e){$(
 const vs=`#version 300 es
 in vec2 p;out vec2 v;void main(){v=p*.5+.5;gl_Position=vec4(p,0,1);}`;
 const fs=`#version 300 es
-precision highp float;in vec2 v;uniform sampler2D T;uniform float uSat,uDish,uBowl,uHole,uLit,uWall,uVig,uInv,uAsp,uVAsp,uTime;out vec4 o;
+precision highp float;in vec2 v;uniform sampler2D T;uniform float uDepth,uSpin,uSat,uDish,uBowl,uHole,uLit,uWall,uVig,uInv,uAsp,uVAsp,uTime;out vec4 o;
 float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+1.),f.x),f.y);}
 vec3 tap(vec2 q){return texture(T,clamp(q,0.,1.)).rgb;}
@@ -55,16 +56,20 @@ void main(){vec2 q=v;float dshade=1.;float A=uAsp;
   vec3 E=vec3(0.,-2.6*cos(el),2.6*sin(el)+.0001);vec3 F=normalize(-E);
   vec3 Rr=normalize(cross(F,vec3(0,0,1)+vec3(0,1e-4,0)));vec3 Up=cross(Rr,F);
   vec2 sp=(v-.5)*vec2(uAsp,1.)*.95;vec3 d=normalize(F+sp.x*Rr+sp.y*Up);
-  float b=dot(E,d),c=dot(E,E)-1.,disc=b*b-c;
-  if(disc<0.){o=vec4(0,0,0,1);return;}
-  float t1=-b-sqrt(disc),t2=-b+sqrt(disc);vec3 P1=E+t1*d,P=E+t2*d;
-  if(P1.z<-.002||P.z>0.){o=vec4(0,0,0,1);return;}
-  vec2 uv=P.xy/(H-P.z)*H;            // where the lens throws this point of the image
+  // shallow parabolic table: z = a(x^2+y^2) - a, rim at r=1
+  float a=uDepth;
+  float qa=a*(d.x*d.x+d.y*d.y),qb=2.*a*(E.x*d.x+E.y*d.y)-d.z,qc=a*(E.x*E.x+E.y*E.y)-a-E.z;
+  float t=-1.;
+  if(abs(qa)<1e-6)t=-qc/qb;else{float D=qb*qb-4.*qa*qc;if(D<0.){o=vec4(0,0,0,1);return;}float sq=sqrt(D);float ta=(-qb-sq)/(2.*qa),tb=(-qb+sq)/(2.*qa);t=min(ta,tb);if(t<0.)t=max(ta,tb);}
+  vec3 P=E+t*d;float rr=length(P.xy);
+  if(t<0.||rr>1.){o=vec4(0,0,0,1);return;}
+  float ang=uTime*6.2832/360.*uSpin;mat2 R2=mat2(cos(ang),-sin(ang),sin(ang),cos(ang));
+  vec2 uv=R2*(P.xy/(H-P.z)*H);       // the rooftop mirror turns, so the picture turns on the table
   q=uv*.5+.5;A=1.;
-  vec3 n=-P;vec3 L=vec3(0,0,H)-P;float dl=length(L);
+  vec3 n=normalize(vec3(-2.*a*P.x,-2.*a*P.y,1.));vec3 L=vec3(0,0,H)-P;float dl=length(L);
   dshade=max(dot(n,L/dl),0.)*(H*H)/(dl*dl);
-  dshade=pow(dshade,.7)*1.4;
-  float rim=smoothstep(-.03,0.,P.z);dshade=mix(dshade,.25,rim);
+  dshade=pow(dshade,.7)*1.3;
+  dshade*=1.-smoothstep(.97,1.,rr)*.8;
   if(length(uv)>1.){dshade*=.15;}
  }
  // cover-fit video into the view
@@ -91,7 +96,7 @@ const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRA
 const loc=gl.getAttribLocation(pr,'p');gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
 const tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex);
 for(const [k,v] of [[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]])gl.texParameteri(gl.TEXTURE_2D,k,v);
-const U={};for(const n of ['uHole','uLit','uWall','uVig','uInv','uSat','uDish','uBowl','uAsp','uVAsp','uTime'])U[n]=gl.getUniformLocation(pr,n);
+const U={};for(const n of ['uHole','uLit','uWall','uVig','uInv','uDepth','uSpin','uSat','uDish','uBowl','uAsp','uVAsp','uTime'])U[n]=gl.getUniformLocation(pr,n);
 function resize(){const d=Math.min(devicePixelRatio||1,2);cv.width=innerWidth*d;cv.height=innerHeight*d}
 addEventListener('resize',resize);resize();
 function frame(now){requestAnimationFrame(frame);
@@ -100,12 +105,13 @@ function frame(now){requestAnimationFrame(frame);
  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,video);
  const ad=+$('adapt').value,el=(now-t0)/1000,lit=ad<=0?1:Math.min(1,.02+Math.pow(el/ad,1.6));
  gl.uniform1f(U.uHole,+$('hole').value);gl.uniform1f(U.uLit,lit);gl.uniform1f(U.uWall,+$('wall').value);
- gl.uniform1f(U.uVig,+$('vig').value);gl.uniform1f(U.uInv,inv?1:0);gl.uniform1f(U.uDish,dish?1:0);gl.uniform1f(U.uSat,+$('sat').value);gl.uniform1f(U.uBowl,+$('bowl').value);gl.uniform1f(U.uVAsp,video.videoWidth/video.videoHeight);gl.uniform1f(U.uTime,now/1000);
+ gl.uniform1f(U.uVig,+$('vig').value);gl.uniform1f(U.uInv,inv?1:0);gl.uniform1f(U.uDish,dish?1:0);gl.uniform1f(U.uSat,+$('sat').value);gl.uniform1f(U.uDepth,+$('depth').value);gl.uniform1f(U.uSpin,spin?1:0);gl.uniform1f(U.uBowl,+$('bowl').value);gl.uniform1f(U.uVAsp,video.videoWidth/video.videoHeight);gl.uniform1f(U.uTime,now/1000);
  const views=sbs?[[0,cv.width/2],[cv.width/2,cv.width/2]]:[[0,cv.width]];
  for(const [x,w] of views){gl.viewport(x,0,w,cv.height);gl.uniform1f(U.uAsp,w/cv.height);gl.drawArrays(gl.TRIANGLE_STRIP,0,4)}}
 requestAnimationFrame(frame);
 $('bInv').onclick=()=>{inv=!inv;$('bInv').classList.toggle('on',inv)};
 $('bDish').onclick=()=>{dish=!dish;$('bDish').classList.toggle('on',dish)};
+$('bSpin').onclick=()=>{spin=!spin;$('bSpin').classList.toggle('on',spin)};
 $('bSbs').onclick=()=>{sbs=!sbs;$('bSbs').classList.toggle('on',sbs)};
 $('bCam').onclick=async()=>{facing=facing==='environment'?'user':'environment';try{await openCam()}catch(e){}};
 $('bFs').onclick=()=>{const d=document.documentElement;(d.requestFullscreen||d.webkitRequestFullscreen||(()=>{})).call(d)};
