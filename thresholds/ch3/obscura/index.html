@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Silver Relief III — 暗い部屋</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;font:12px/1.5 -apple-system,"Hiragino Sans",sans-serif;color:#aaa}
+canvas{position:fixed;inset:0;width:100%;height:100%}
+#start{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px;z-index:5;background:#000;color:#777;letter-spacing:.2em;text-align:center;padding:20px}
+#start button{background:none;border:1px solid #444;color:#bbb;padding:8px 18px;font:inherit;letter-spacing:.2em;cursor:pointer}
+#tg{position:fixed;right:10px;top:10px;z-index:4;width:38px;height:38px;border-radius:19px;background:rgba(0,0,0,.55);color:#aaa;border:1px solid #333;font:16px/36px sans-serif;padding:0}
+#panel{position:fixed;right:10px;top:56px;width:250px;background:rgba(0,0,0,.78);border:1px solid #222;padding:10px 12px;z-index:3;transition:opacity .4s;max-height:calc(100% - 70px);overflow:auto}
+#panel.hid{opacity:0;pointer-events:none}
+label{display:block;margin:5px 0 0}input[type=range]{width:100%}
+button.b{background:#111;color:#bbb;border:1px solid #333;padding:3px 8px;margin:4px 3px 0 0;font:inherit}
+#msg{color:#666;margin-top:6px}
+@media (max-width:760px),(pointer:coarse){#panel{left:0;right:0;top:auto;bottom:0;width:auto;max-height:45vh}}
+</style></head><body>
+<canvas id="c"></canvas>
+<div id="start"><div>暗い部屋</div><div style="font-size:11px;letter-spacing:.05em;color:#555">カメラの映像はこの端末の中だけで使い、録画も送信もしません</div><button id="go">カメラを開く</button></div>
+<button id="tg">≡</button>
+<div id="panel" class="hid">
+<div style="color:#777">ピンホールの暗い部屋。外の世界は逆さまの光としてしか入らない。穴ごとに露光の長さが違い、同じ外が違う「今」として壁に重なる</div>
+<label>穴の数 <input id="n" type="range" min="1" max="5" step="1" value="4"></label>
+<label>穴の大きさ（くっきり・暗い ↔ ぼける・明るい） <input id="ap" type="range" min="0.1" max="1" step="0.01" value="0.45"></label>
+<label>部屋の明るさ <input id="br" type="range" min="0.2" max="4" step="0.01" value="1.3"></label>
+<label>露光の長さの倍率 <input id="tx" type="range" min="0" max="3" step="0.01" value="1"></label>
+<label><input type="checkbox" id="trace" checked> いちばん長い穴は光の跡を残す</label>
+<label>粒子（フィルム） <input id="gr" type="range" min="0" max="0.08" step="0.001" value="0.03"></label>
+<button class="b" id="flip">カメラ切替</button><button class="b" id="clear">露光をやり直す</button><button class="b" id="fs">全画面</button>
+<div id="msg"></div>
+</div>
+<video id="v" playsinline muted style="display:none"></video>
+<script>
+"use strict";
+const $=id=>document.getElementById(id),v=id=>+$(id).value;
+const cv=$('c'),gl=cv.getContext('webgl2',{antialias:false});
+const F32=!!gl.getExtension('EXT_color_buffer_float');gl.getExtension('OES_texture_float_linear');
+/* 穴：壁の上の位置・像の大きさ・穴の大きさの係数・露光（秒）。どれも揃えない */
+const HOLES=[
+  {x:-.42,y:.10,s:.46,a:1.0,tau:1},
+  {x:.30,y:.18,s:.62,a:.8,tau:25},
+  {x:.05,y:-.26,s:.38,a:1.3,tau:300},
+  {x:-.12,y:.30,s:.75,a:.6,tau:3600},
+  {x:.55,y:-.20,s:.30,a:1.6,tau:8}];
+const W0=480,H0=360;   /* 露光の板の大きさ（穴ごと） */
+const vid=$('v');let stream=null,facing='environment';
+async function openCam(){if(stream)stream.getTracks().forEach(t=>t.stop());
+  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1280},height:{ideal:720}},audio:false});
+  vid.srcObject=stream;await vid.play();}
+const sh=(k,s)=>{const x=gl.createShader(k);gl.shaderSource(x,s);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))throw gl.getShaderInfoLog(x);return x;};
+const prog=(vs,fs)=>{const p=gl.createProgram();gl.attachShader(p,sh(gl.VERTEX_SHADER,vs));gl.attachShader(p,sh(gl.FRAGMENT_SHADER,fs));gl.bindAttribLocation(p,0,'a');gl.linkProgram(p);return p;};
+const VS=`#version 300 es
+in vec2 a;void main(){gl_Position=vec4(a,0,1);}`;
+/* 露光：板に光を積む。重みは露光の長さで決まる。光の跡のときは明るい光だけが残る */
+const ACC=prog(VS,`#version 300 es
+precision highp float;uniform sampler2D C,P;uniform vec2 r;uniform float uW,uTrace,uDecay;out vec4 o;
+void main(){vec2 u=gl_FragCoord.xy/r;vec3 c=texture(C,vec2(u.x,1.-u.y)).rgb;vec3 p=texture(P,u).rgb;
+  vec3 m=mix(p,c,uW);if(uTrace>.5)m=max(m,max(p*uDecay,c*smoothstep(.55,.95,dot(c,vec3(.3,.59,.11)))));
+  o=vec4(m,1.);}`);
+/* 壁：穴ごとの像を、逆さまに、ぼかして、周辺を落として、光として足す */
+const WALL=prog(VS,`#version 300 es
+precision highp float;uniform vec2 r;uniform float uT,uBr,uGr,uAp;uniform int uN;
+uniform sampler2D H0t,H1t,H2t,H3t,H4t;uniform vec4 uH[5];uniform float uA[5];out vec4 o;
+float h(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+vec3 samp(int k,vec2 uv){if(k==0)return texture(H0t,uv).rgb;if(k==1)return texture(H1t,uv).rgb;if(k==2)return texture(H2t,uv).rgb;if(k==3)return texture(H3t,uv).rgb;return texture(H4t,uv).rgb;}
+void main(){vec2 q=(gl_FragCoord.xy-.5*r)/r.y;vec3 col=vec3(0);
+  for(int k=0;k<5;k++){if(k>=uN)break;vec4 H=uH[k];
+    vec2 d=(q-H.xy)/H.z;                       /* 像の中の位置 */
+    float rr=length(d*vec2(.75,1.));if(rr>1.3)continue;
+    vec2 uv=vec2(.5-d.x*.5*.75,.5-d.y*.5);      /* 逆さま（上下左右） */
+    float ap=uAp*uA[k];
+    float blur=.004+.03*ap*ap;                  /* 穴が大きいほどぼける */
+    vec3 s=vec3(0);
+    for(int j=0;j<9;j++){float a=float(j)*2.39996,rj=sqrt((float(j)+.5)/9.);s+=samp(k,uv+vec2(cos(a),sin(a))*rj*blur);}
+    s/=9.;
+    float fall=pow(max(0.,1.-rr*rr*.55),2.)*smoothstep(1.3,.95,rr);   /* 周辺の減光 */
+    float light=(.18+ap*ap*1.6);                /* 穴が大きいほど明るい */
+    col+=s*fall*light;}
+  col=1.-exp(-col*uBr*1.4);
+  col=mix(vec3(dot(col,vec3(.3,.59,.11))),col,.35)*vec3(.93,.95,1.);   /* ほとんど銀、わずかに色 */
+  col+=(h(gl_FragCoord.xy+fract(uT*7.3)*91.)+h(gl_FragCoord.xy*1.3+fract(uT*3.1)*37.)-1.)*uGr+(h(gl_FragCoord.xy)-.5)/255.;
+  o=vec4(col,1.);}`);
+gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+const tex=(w,h,fmt,itf,type)=>{const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,itf,w,h,0,fmt,type,null);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);return t;};
+const IF=F32?gl.RGBA32F:gl.RGBA16F;
+const camT=tex(2,2,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE);
+const plates=HOLES.map(()=>{const a=[0,1].map(()=>{const t=tex(W0,H0,gl.RGBA,IF,gl.FLOAT);const f=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,f);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);return{t,f};});return{a,i:0,acc:0,fresh:true};});
+gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+const UA={},UW={};for(const n of['C','P','r','uW','uTrace','uDecay'])UA[n]=gl.getUniformLocation(ACC,n);
+for(const n of['r','uT','uBr','uGr','uAp','uN','H0t','H1t','H2t','H3t','H4t','uH','uA'])UW[n]=gl.getUniformLocation(WALL,n);
+let T=0,last=performance.now(),running=false;
+/* 精度の下限：一回に積む重みが小さすぎると板に残らないので、長い露光はまとめて積む */
+const minW=F32?2e-5:3e-3;
+function frame(now){requestAnimationFrame(frame);const dt=Math.min(.1,Math.max(0,(now-last)/1000));last=now;T+=dt;
+  const dpr=Math.min(2,devicePixelRatio||1),W=innerWidth*dpr|0,H=innerHeight*dpr|0;if(cv.width!==W||cv.height!==H){cv.width=W;cv.height=H;}
+  if(!running||vid.readyState<2)return;
+  gl.bindTexture(gl.TEXTURE_2D,camT);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,vid);
+  const n=v('n')|0,tx=Math.pow(10,v('tx')-1);
+  gl.useProgram(ACC);gl.viewport(0,0,W0,H0);
+  for(let k=0;k<n;k++){const P=plates[k],tau=HOLES[k].tau*tx;P.acc+=dt;
+    let w=P.fresh?1:1-Math.exp(-P.acc/tau);
+    if(w<minW&&!P.fresh)continue;
+    const src=P.a[P.i],dst=P.a[1-P.i];
+    gl.bindFramebuffer(gl.FRAMEBUFFER,dst.f);
+    gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,camT);gl.uniform1i(UA.C,0);
+    gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,src.t);gl.uniform1i(UA.P,1);
+    gl.uniform2f(UA.r,W0,H0);gl.uniform1f(UA.uW,w);
+    const tr=$('trace').checked&&k===3;gl.uniform1f(UA.uTrace,tr?1:0);gl.uniform1f(UA.uDecay,Math.exp(-P.acc/(tau*6)));
+    gl.drawArrays(gl.TRIANGLE_STRIP,0,4);P.i=1-P.i;P.acc=0;P.fresh=false;}
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,W,H);gl.useProgram(WALL);
+  const HA=new Float32Array(20),AA=new Float32Array(5);
+  HOLES.forEach((h,k)=>{HA.set([h.x*Math.min(1.6,W/H),h.y,h.s,0],k*4);AA[k]=h.a;});
+  for(let k=0;k<5;k++){gl.activeTexture(gl.TEXTURE0+k);gl.bindTexture(gl.TEXTURE_2D,plates[k].a[plates[k].i].t);gl.uniform1i(UW['H'+k+'t'],k);}
+  gl.uniform2f(UW.r,W,H);gl.uniform1f(UW.uT,T);gl.uniform1f(UW.uBr,v('br'));gl.uniform1f(UW.uGr,v('gr'));gl.uniform1f(UW.uAp,v('ap'));gl.uniform1i(UW.uN,n);
+  gl.uniform4fv(UW.uH,HA);gl.uniform1fv(UW.uA,AA);
+  gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+  $('msg').textContent='露光：'+HOLES.slice(0,n).map(h=>{const s=h.tau*tx;return s<60?s.toFixed(0)+'秒':s<3600?(s/60).toFixed(0)+'分':(s/3600).toFixed(1)+'時間';}).join('・');}
+requestAnimationFrame(frame);
+$('go').onclick=async()=>{try{await openCam();running=true;$('start').remove();}catch(e){$('go').textContent='カメラが使えません';}};
+$('flip').onclick=async()=>{facing=facing==='environment'?'user':'environment';try{await openCam();}catch(e){}};
+$('clear').onclick=()=>plates.forEach(p=>{p.fresh=true;p.acc=0;});
+let ui=false;$('tg').onclick=()=>{ui=!ui;$('panel').classList.toggle('hid',!ui);$('tg').textContent=ui?'×':'≡';};
+$('fs').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();
+addEventListener('keydown',e=>{if(e.key==='h'||e.key==='H')$('tg').click();if(e.key==='f'||e.key==='F')$('fs').click();});
+let wl=null;addEventListener('pointerdown',async()=>{try{if('wakeLock'in navigator&&!wl){wl=await navigator.wakeLock.request('screen');wl.addEventListener('release',()=>wl=null);}}catch(e){}});
+</script></body></html>
